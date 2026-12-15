@@ -1,70 +1,115 @@
 
-name: Build CozyLauncher
+name: CozyLauncher Windows Build
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+      - master
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   build:
+    name: Build CozyLauncher x64
     runs-on: windows-2022
 
-    env:
-      ARTIFACT_NAME: Windows-MSVC-Qt6
-      BUILD_PLATFORM: official
-      BUILD_TYPE: Release
-      CMAKE_PRESET: ci
-
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
 
-      - name: Extract source
+      - name: Check source archive
         shell: pwsh
         run: |
-          Expand-Archive -Path CozyLauncher-source-ready.zip -DestinationPath . -Force
+          Write-Host "Checking project files..."
 
-      - name: Restore dependencies
-        shell: pwsh
-        run: |
-          git clone --depth 1 https://github.com/microsoft/vcpkg.git cmake/vcpkg
-          git clone --depth 1 https://github.com/PrismLauncher/libnbtplusplus.git libraries/libnbtplusplus
+          if (Test-Path "CozyLauncher-source-ready.zip") {
+            Write-Host "Archive found."
+            New-Item -ItemType Directory -Force -Path "source" | Out-Null
+            tar -xf "CozyLauncher-source-ready.zip" -C "source"
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Archive extraction failed."
+            }
+          } else {
+            Write-Host "Archive not found. Using repository source."
+          }
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Setup Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.11.2'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
 
       - name: Setup dependencies
-        uses: ./.github/actions/setup-dependencies
-        with:
-          build-type: Release
-          artifact-name: Windows-MSVC
-          vcvars-arch: amd64
-          qt-version: 6.11.2
-
-      - name: Configure
-        shell: bash
+        shell: pwsh
         run: |
-          cmake --preset ci \
-            -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" \
-            -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET"
+          if (Test-Path ".github/actions/setup-dependencies") {
+            Write-Host "Dependency setup directory found."
+          } else {
+            throw "Missing .github/actions/setup-dependencies"
+          }
 
-      - name: Build
-        shell: bash
+      - name: Initialize vcpkg
+        shell: pwsh
         run: |
-          cmake --build --preset ci --config Release
+          if (!(Test-Path "cmake/vcpkg")) {
+            git clone https://github.com/microsoft/vcpkg.git cmake/vcpkg
+          }
 
-      - name: Package
-        uses: ./.github/actions/package/windows
-        env:
-          CI_HAS_ACCESS_TO_AZURE: ""
+          if (Test-Path "cmake/vcpkg/bootstrap-vcpkg.bat") {
+            & cmake/vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          }
+
+      - name: Setup libnbtplusplus
+        shell: pwsh
+        run: |
+          if (!(Test-Path "libraries/libnbtplusplus")) {
+            git clone https://github.com/PrismLauncher/libnbtplusplus.git libraries/libnbtplusplus
+          }
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          cmake --preset ci
+
+      - name: Build Release
+        shell: pwsh
+        run: |
+          cmake --build --preset ci --config Release --parallel 2
+
+      - name: Find executable
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path . -Filter "clauncher.exe" -Recurse -File |
+            Where-Object { $_.FullName -notmatch '\\source\\' } |
+            Select-Object -First 1
+
+          if (!$exe) {
+            throw "clauncher.exe was not generated."
+          }
+
+          Write-Host "Executable found: $($exe.FullName)"
+
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          Copy-Item $exe.FullName "release/clauncher.exe"
+
+      - name: Upload CozyLauncher
+        uses: actions/upload-artifact@v4
         with:
-          version: ${{ github.sha }}
-          build-type: Release
-          artifact-name: CozyLauncher
-          msystem: ""
-          azure-client-id: ""
-          azure-tenant-id: ""
-          azure-subscription-id: ""
+          name: CozyLauncher-Windows-x64
+          path: release/clauncher.exe
+          if-no-files-found: error
