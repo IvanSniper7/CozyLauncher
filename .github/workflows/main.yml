@@ -1,0 +1,70 @@
+
+name: Build CozyLauncher
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+
+    env:
+      ARTIFACT_NAME: Windows-MSVC-Qt6
+      BUILD_PLATFORM: official
+      BUILD_TYPE: Release
+      CMAKE_PRESET: ci
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract source
+        shell: pwsh
+        run: |
+          Expand-Archive -Path CozyLauncher-source-ready.zip -DestinationPath . -Force
+
+      - name: Restore dependencies
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/microsoft/vcpkg.git cmake/vcpkg
+          git clone --depth 1 https://github.com/PrismLauncher/libnbtplusplus.git libraries/libnbtplusplus
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-dependencies
+        with:
+          build-type: Release
+          artifact-name: Windows-MSVC
+          vcvars-arch: amd64
+          qt-version: 6.11.2
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake --preset ci \
+            -D VCPKG_HOST_TRIPLET="$VCPKG_TRIPLET" \
+            -D VCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET"
+
+      - name: Build
+        shell: bash
+        run: |
+          cmake --build --preset ci --config Release
+
+      - name: Package
+        uses: ./.github/actions/package/windows
+        env:
+          CI_HAS_ACCESS_TO_AZURE: ""
+        with:
+          version: ${{ github.sha }}
+          build-type: Release
+          artifact-name: CozyLauncher
+          msystem: ""
+          azure-client-id: ""
+          azure-tenant-id: ""
+          azure-subscription-id: ""
