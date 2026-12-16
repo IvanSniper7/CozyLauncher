@@ -1,12 +1,12 @@
 name: Build CozyLauncher
 
 on:
-  workflow_dispatch:          # кнопка "Run workflow" во вкладке Actions
+  workflow_dispatch:
   push:
-    tags: ["v*"]              # git tag v1.0.0 && git push --tags  -> сборка + релиз
+    tags: ["v*"]
 
 permissions:
-  contents: write             # нужно, чтобы выложить EXE в Releases
+  contents: write
 
 jobs:
   windows:
@@ -14,15 +14,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unzip project
+        run: Expand-Archive -Path CozyLauncher.zip -DestinationPath . -Force
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
 
       - name: Install dependencies
+        working-directory: CozyLauncher
         run: python -m pip install -r requirements.txt pyinstaller
 
       - name: Build EXE
+        working-directory: CozyLauncher
         run: >
           pyinstaller --noconfirm --onefile --windowed
           --name CozyLauncher
@@ -34,11 +38,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CozyLauncher-windows
-          path: dist/CozyLauncher.exe
+          path: CozyLauncher/dist/CozyLauncher.exe
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/CozyLauncher.exe
+          files: CozyLauncher/dist/CozyLauncher.exe
           generate_release_notes: true
